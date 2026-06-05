@@ -1,0 +1,1115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoadWatch Bengaluru — Live Road Conditions</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <!-- Leaflet JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet" />
+
+  <!-- Firebase v9 compat (CDN) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
+
+  <style>
+    /* ─── Reset & Variables ─────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0b0f1a;
+      --surface:   #111827;
+      --surface2:  #1a2236;
+      --border:    #232f47;
+      --accent:    #f97316;
+      --accent2:   #fb923c;
+      --text:      #e8edf5;
+      --muted:     #6b7fa3;
+      --red:       #ef4444;
+      --yellow:    #eab308;
+      --green:     #22c55e;
+      --blue:      #3b82f6;
+
+      --font-head: 'Syne', sans-serif;
+      --font-body: 'DM Sans', sans-serif;
+      --r:         10px;
+      --r-lg:      16px;
+      --shadow:    0 8px 32px rgba(0,0,0,.5);
+    }
+
+    html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font-body); }
+
+    /* ─── Layout ────────────────────────────────────────────────── */
+    #app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* ─── Topbar ────────────────────────────────────────────────── */
+    #topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px; height: 56px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      z-index: 1000; flex-shrink: 0; gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .brand-icon {
+      width: 32px; height: 32px; background: var(--accent);
+      border-radius: 8px; display: flex; align-items: center; justify-content: center;
+      font-size: 17px;
+    }
+    .brand-name { font-family: var(--font-head); font-weight: 800; font-size: 1.1rem; letter-spacing: -.02em; }
+    .brand-name span { color: var(--accent); }
+
+    /* live pill */
+    .live-pill {
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.3);
+      border-radius: 20px; padding: 4px 10px; font-size: .72rem; font-weight: 600;
+      color: var(--red); letter-spacing: .05em; text-transform: uppercase;
+    }
+    .live-dot { width: 6px; height: 6px; background: var(--red); border-radius: 50%; animation: pulse 1.4s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.8)} }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+    #auth-btn {
+      display: flex; align-items: center; gap: 7px;
+      background: var(--accent); color: #fff; border: none; border-radius: var(--r);
+      padding: 7px 14px; font-family: var(--font-body); font-size: .82rem; font-weight: 600;
+      cursor: pointer; transition: background .2s, transform .1s;
+    }
+    #auth-btn:hover { background: var(--accent2); transform: translateY(-1px); }
+
+    #user-info { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--muted); }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: var(--surface2); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center; font-size: 13px;
+    }
+    #sign-out-btn {
+      background: transparent; border: 1px solid var(--border); color: var(--muted);
+      border-radius: 8px; padding: 5px 10px; font-size: .78rem; cursor: pointer;
+      transition: border-color .2s, color .2s;
+    }
+    #sign-out-btn:hover { border-color: var(--red); color: var(--red); }
+
+    /* ─── Main Content ──────────────────────────────────────────── */
+    #main { display: flex; flex: 1; overflow: hidden; position: relative; }
+
+    /* ─── Sidebar ───────────────────────────────────────────────── */
+    #sidebar {
+      width: 320px; flex-shrink: 0;
+      background: var(--surface); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+      transition: transform .3s ease; z-index: 50;
+    }
+    #sidebar.hidden { transform: translateX(-100%); position: absolute; height: 100%; }
+
+    .sidebar-section { padding: 16px; border-bottom: 1px solid var(--border); }
+    .sidebar-title { font-family: var(--font-head); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+
+    /* Filter chips */
+    .filter-group { display: flex; flex-wrap: wrap; gap: 7px; }
+    .chip {
+      padding: 5px 12px; border-radius: 20px; font-size: .78rem; font-weight: 500;
+      cursor: pointer; border: 1.5px solid var(--border); color: var(--muted);
+      background: transparent; transition: all .2s; user-select: none;
+    }
+    .chip.active, .chip:hover { border-color: var(--accent); color: var(--accent); background: rgba(249,115,22,.1); }
+    .chip[data-sev="high"].active { border-color: var(--red); color: var(--red); background: rgba(239,68,68,.12); }
+    .chip[data-sev="medium"].active { border-color: var(--yellow); color: var(--yellow); background: rgba(234,179,8,.12); }
+    .chip[data-sev="low"].active { border-color: var(--green); color: var(--green); background: rgba(34,197,94,.12); }
+
+    /* Stats */
+    .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .stat-card {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r);
+      padding: 12px; text-align: center;
+    }
+    .stat-num { font-family: var(--font-head); font-size: 1.5rem; font-weight: 800; color: var(--accent); }
+    .stat-label { font-size: .72rem; color: var(--muted); margin-top: 2px; }
+
+    /* Report list */
+    #report-list-wrap { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    #report-list-wrap::-webkit-scrollbar { width: 4px; }
+    #report-list-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .report-card {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r);
+      padding: 12px; cursor: pointer; transition: border-color .2s, transform .15s;
+      animation: fadeIn .3s ease;
+    }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+    .report-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .report-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .report-type-badge { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding: 2px 8px; border-radius: 20px; }
+    .sev-badge { font-size: .68rem; font-weight: 700; padding: 2px 8px; border-radius: 20px; }
+    .sev-high { background: rgba(239,68,68,.15); color: var(--red); }
+    .sev-medium { background: rgba(234,179,8,.15); color: var(--yellow); }
+    .sev-low { background: rgba(34,197,94,.15); color: var(--green); }
+    .report-desc { font-size: .8rem; color: var(--muted); line-height: 1.4; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .report-meta { display: flex; align-items: center; gap: 8px; font-size: .7rem; color: var(--muted); }
+
+    .type-pothole   { background: rgba(249,115,22,.15); color: var(--accent); }
+    .type-traffic   { background: rgba(59,130,246,.15); color: var(--blue); }
+    .type-accident  { background: rgba(239,68,68,.15); color: var(--red); }
+    .type-flooding  { background: rgba(14,165,233,.15); color: #0ea5e9; }
+    .type-roadwork  { background: rgba(168,85,247,.15); color: #a855f7; }
+    .type-other     { background: rgba(107,127,163,.15); color: var(--muted); }
+
+    .empty-state { text-align: center; padding: 32px 16px; color: var(--muted); font-size: .85rem; }
+    .empty-state .emoji { font-size: 2rem; margin-bottom: 8px; }
+
+    /* ─── Map ───────────────────────────────────────────────────── */
+    #map-wrap { flex: 1; position: relative; }
+    #map { width: 100%; height: 100%; }
+
+    /* Report FAB */
+    #report-fab {
+      position: absolute; bottom: 28px; right: 28px; z-index: 900;
+      width: 56px; height: 56px; border-radius: 50%;
+      background: var(--accent); border: none; color: #fff;
+      font-size: 1.4rem; cursor: pointer; box-shadow: 0 4px 20px rgba(249,115,22,.5);
+      transition: transform .2s, box-shadow .2s; display: flex; align-items: center; justify-content: center;
+    }
+    #report-fab:hover { transform: scale(1.08) translateY(-2px); box-shadow: 0 8px 28px rgba(249,115,22,.6); }
+
+    /* Sidebar toggle on mobile */
+    #sidebar-toggle {
+      position: absolute; top: 12px; left: 12px; z-index: 900;
+      width: 40px; height: 40px; border-radius: var(--r); background: var(--surface);
+      border: 1px solid var(--border); color: var(--text); font-size: 1.1rem;
+      cursor: pointer; display: none; align-items: center; justify-content: center;
+      box-shadow: var(--shadow);
+    }
+
+    /* Refresh countdown */
+    #refresh-ring {
+      position: absolute; bottom: 28px; right: 96px; z-index: 900;
+      width: 40px; height: 40px; display: flex; align-items: center; justify-content: center;
+    }
+    #refresh-ring svg { transform: rotate(-90deg); }
+    #refresh-ring circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset .9s linear; }
+    #refresh-ring .bg { stroke: var(--border); }
+    #refresh-count { position: absolute; font-size: .68rem; font-weight: 700; color: var(--accent); }
+
+    /* ─── Modal ─────────────────────────────────────────────────── */
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.75); backdrop-filter: blur(4px);
+      z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px;
+      animation: fadeOverlay .2s ease;
+    }
+    @keyframes fadeOverlay { from{opacity:0} to{opacity:1} }
+    .modal-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+      width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
+      box-shadow: var(--shadow); animation: slideUp .25s ease;
+    }
+    @keyframes slideUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
+    .modal-box::-webkit-scrollbar { width: 4px; }
+    .modal-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 20px 20px 16px; border-bottom: 1px solid var(--border);
+    }
+    .modal-title { font-family: var(--font-head); font-size: 1.1rem; font-weight: 700; }
+    .modal-close {
+      width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer; font-size: 1rem;
+      display: flex; align-items: center; justify-content: center; transition: color .2s, border-color .2s;
+    }
+    .modal-close:hover { color: var(--red); border-color: var(--red); }
+    .modal-body { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+
+    /* Form fields */
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: .8rem; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+    .field input, .field select, .field textarea {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r);
+      color: var(--text); font-family: var(--font-body); font-size: .88rem; padding: 10px 12px;
+      outline: none; transition: border-color .2s;
+      width: 100%;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+    .field textarea { resize: vertical; min-height: 80px; }
+    .field select option { background: var(--surface2); }
+
+    /* Type selector */
+    .type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .type-opt {
+      padding: 10px 6px; border-radius: var(--r); border: 1.5px solid var(--border);
+      cursor: pointer; text-align: center; font-size: .78rem; font-weight: 600;
+      transition: all .2s; user-select: none; background: var(--surface2);
+    }
+    .type-opt .icon { font-size: 1.3rem; display: block; margin-bottom: 4px; }
+    .type-opt:hover { border-color: var(--accent); }
+    .type-opt.selected { border-color: var(--accent); background: rgba(249,115,22,.12); color: var(--accent); }
+
+    /* Severity slider */
+    .sev-options { display: flex; gap: 8px; }
+    .sev-opt {
+      flex: 1; padding: 10px; border-radius: var(--r); border: 1.5px solid var(--border);
+      cursor: pointer; text-align: center; font-size: .8rem; font-weight: 600;
+      transition: all .2s; background: var(--surface2); user-select: none;
+    }
+    .sev-opt[data-v="low"]:hover, .sev-opt[data-v="low"].selected { border-color: var(--green); color: var(--green); background: rgba(34,197,94,.1); }
+    .sev-opt[data-v="medium"]:hover, .sev-opt[data-v="medium"].selected { border-color: var(--yellow); color: var(--yellow); background: rgba(234,179,8,.1); }
+    .sev-opt[data-v="high"]:hover, .sev-opt[data-v="high"].selected { border-color: var(--red); color: var(--red); background: rgba(239,68,68,.1); }
+
+    /* Location picker */
+    .location-row { display: flex; gap: 8px; }
+    .location-row input { flex: 1; }
+    #pick-loc-btn, #use-gps-btn {
+      padding: 10px 12px; border-radius: var(--r); border: 1px solid var(--border);
+      background: var(--surface2); color: var(--text); cursor: pointer; font-size: .82rem;
+      white-space: nowrap; transition: border-color .2s, color .2s; display: flex; align-items: center; gap: 5px;
+    }
+    #pick-loc-btn:hover, #use-gps-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Photo upload */
+    .photo-drop {
+      border: 2px dashed var(--border); border-radius: var(--r); padding: 24px;
+      text-align: center; cursor: pointer; transition: border-color .2s, background .2s;
+      position: relative;
+    }
+    .photo-drop:hover { border-color: var(--accent); background: rgba(249,115,22,.04); }
+    .photo-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    .photo-drop .drop-icon { font-size: 1.8rem; margin-bottom: 6px; }
+    .photo-drop p { font-size: .8rem; color: var(--muted); }
+    #photo-preview { width: 100%; border-radius: var(--r); display: none; margin-top: 8px; max-height: 160px; object-fit: cover; }
+
+    /* Submit btn */
+    #submit-report {
+      width: 100%; padding: 13px; background: var(--accent); border: none; border-radius: var(--r);
+      color: #fff; font-family: var(--font-head); font-size: 1rem; font-weight: 700; cursor: pointer;
+      transition: background .2s, transform .1s; display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    #submit-report:hover { background: var(--accent2); transform: translateY(-1px); }
+    #submit-report:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+
+    /* ─── Auth Modal ─────────────────────────────────────────────── */
+    #auth-modal .modal-body { gap: 12px; }
+    .auth-tabs { display: flex; gap: 0; background: var(--surface2); border-radius: var(--r); overflow: hidden; }
+    .auth-tab {
+      flex: 1; padding: 10px; text-align: center; cursor: pointer; font-size: .85rem; font-weight: 600;
+      transition: background .2s, color .2s; color: var(--muted);
+    }
+    .auth-tab.active { background: var(--accent); color: #fff; }
+    #auth-error { font-size: .8rem; color: var(--red); text-align: center; display: none; }
+    #google-btn {
+      width: 100%; padding: 11px; background: var(--surface2); border: 1px solid var(--border);
+      border-radius: var(--r); color: var(--text); font-family: var(--font-body); font-size: .88rem;
+      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
+      transition: border-color .2s;
+    }
+    #google-btn:hover { border-color: var(--accent); }
+    .divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .78rem; }
+    .divider::before, .divider::after { content:''; flex:1; height:1px; background: var(--border); }
+    #auth-submit {
+      width: 100%; padding: 11px; background: var(--accent); border: none; border-radius: var(--r);
+      color: #fff; font-family: var(--font-body); font-size: .9rem; font-weight: 600; cursor: pointer;
+      transition: background .2s;
+    }
+    #auth-submit:hover { background: var(--accent2); }
+
+    /* ─── Detail Modal ───────────────────────────────────────────── */
+    .detail-photo { width: 100%; border-radius: var(--r); margin-bottom: 4px; max-height: 200px; object-fit: cover; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .detail-item { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r); padding: 10px; }
+    .detail-item-label { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+    .detail-item-value { font-size: .9rem; font-weight: 600; }
+
+    /* ─── Toast ──────────────────────────────────────────────────── */
+    #toast-container { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .toast {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r);
+      padding: 10px 18px; font-size: .85rem; color: var(--text);
+      box-shadow: var(--shadow); animation: toastIn .3s ease;
+      display: flex; align-items: center; gap: 8px; white-space: nowrap;
+    }
+    .toast.success { border-color: var(--green); }
+    .toast.error { border-color: var(--red); }
+    @keyframes toastIn { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+    @keyframes toastOut { from{opacity:1} to{opacity:0;transform:translateY(10px)} }
+
+    /* ─── Location Pick Overlay ──────────────────────────────────── */
+    #pick-overlay {
+      position: fixed; inset: 0; z-index: 3000;
+      background: rgba(0,0,0,.6); backdrop-filter: blur(2px);
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+    }
+    #pick-overlay.active { display: flex; }
+    #pick-overlay p { color: #fff; font-family: var(--font-head); font-size: 1.1rem; margin-bottom: 12px; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+    #cancel-pick { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: var(--r); padding: 8px 20px; cursor: pointer; font-size: .85rem; }
+
+    /* ─── Crosshair ──────────────────────────────────────────────── */
+    #crosshair {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      pointer-events: none; z-index: 3100; display: none; font-size: 2rem;
+      text-shadow: 0 0 8px rgba(249,115,22,.8), 0 2px 4px rgba(0,0,0,.6);
+    }
+    #crosshair.active { display: block; }
+
+    /* ─── Leaflet dark theme ─────────────────────────────────────── */
+    .leaflet-container { background: #1a2236 !important; }
+    .leaflet-popup-content-wrapper {
+      background: var(--surface) !important; border: 1px solid var(--border) !important;
+      border-radius: var(--r) !important; box-shadow: var(--shadow) !important; color: var(--text) !important;
+    }
+    .leaflet-popup-tip { background: var(--surface) !important; }
+    .leaflet-popup-close-button { color: var(--muted) !important; }
+
+    /* ─── Responsive ─────────────────────────────────────────────── */
+    @media (max-width: 768px) {
+      #sidebar { position: absolute; height: 100%; }
+      #sidebar.hidden { transform: translateX(-100%); }
+      #sidebar:not(.hidden) { transform: translateX(0); }
+      #sidebar-toggle { display: flex; }
+      .brand-name { display: none; }
+      .live-pill { display: none; }
+    }
+    @media (max-width: 480px) {
+      .modal-box { max-height: 95vh; }
+      .type-grid { grid-template-columns: repeat(2, 1fr); }
+      .sev-options { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Top Bar -->
+  <header id="topbar">
+    <div class="brand">
+      <div class="brand-icon">🚦</div>
+      <div class="brand-name">Road<span>Watch</span></div>
+    </div>
+    <div class="live-pill"><span class="live-dot"></span> Live</div>
+    <div class="topbar-right">
+      <div id="user-info" style="display:none">
+        <div class="avatar" id="user-avatar">👤</div>
+        <span id="user-email-short"></span>
+        <button id="sign-out-btn">Sign out</button>
+      </div>
+      <button id="auth-btn">🔑 Sign In</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <!-- Sidebar -->
+    <aside id="sidebar">
+      <!-- Stats -->
+      <div class="sidebar-section">
+        <div class="sidebar-title">📊 Live Stats</div>
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-num" id="stat-total">0</div><div class="stat-label">Total Reports</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-high" style="color:var(--red)">0</div><div class="stat-label">High Severity</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-today">0</div><div class="stat-label">Today</div></div>
+          <div class="stat-card"><div class="stat-num" id="stat-active" style="color:var(--green)">0</div><div class="stat-label">Visible</div></div>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="sidebar-section">
+        <div class="sidebar-title">🔍 Filter by Type</div>
+        <div class="filter-group" id="type-filters">
+          <div class="chip active" data-type="all">All</div>
+          <div class="chip" data-type="pothole">🕳️ Pothole</div>
+          <div class="chip" data-type="traffic">🚗 Traffic</div>
+          <div class="chip" data-type="accident">💥 Accident</div>
+          <div class="chip" data-type="flooding">💧 Flooding</div>
+          <div class="chip" data-type="roadwork">🚧 Roadwork</div>
+          <div class="chip" data-type="other">❓ Other</div>
+        </div>
+        <div class="sidebar-title" style="margin-top:12px">⚡ Filter by Severity</div>
+        <div class="filter-group" id="sev-filters">
+          <div class="chip active" data-sev="all">All</div>
+          <div class="chip" data-sev="high">🔴 High</div>
+          <div class="chip" data-sev="medium">🟡 Medium</div>
+          <div class="chip" data-sev="low">🟢 Low</div>
+        </div>
+      </div>
+
+      <!-- Report list -->
+      <div class="sidebar-section" style="padding-bottom:8px; border-bottom: 0">
+        <div class="sidebar-title">📍 Recent Reports</div>
+      </div>
+      <div id="report-list-wrap">
+        <div class="empty-state"><div class="emoji">🗺️</div>Loading reports…</div>
+      </div>
+    </aside>
+
+    <!-- Map -->
+    <div id="map-wrap">
+      <button id="sidebar-toggle">☰</button>
+      <div id="map"></div>
+
+      <!-- Refresh ring -->
+      <div id="refresh-ring">
+        <svg width="40" height="40" viewBox="0 0 40 40">
+          <circle class="bg" cx="20" cy="20" r="16" />
+          <circle id="ring-arc" cx="20" cy="20" r="16"
+            stroke-dasharray="100.5" stroke-dashoffset="0" />
+        </svg>
+        <span id="refresh-count">30</span>
+      </div>
+
+      <!-- Report FAB -->
+      <button id="report-fab" title="Report an issue">＋</button>
+    </div>
+  </div>
+</div>
+
+<!-- Crosshair for map picking -->
+<div id="crosshair" class="active">📍</div>
+<div id="pick-overlay">
+  <p>📍 Click anywhere on the map to set location</p>
+  <button id="cancel-pick">Cancel</button>
+</div>
+
+<!-- Toast container -->
+<div id="toast-container"></div>
+
+<!-- ─── Auth Modal ─────────────────────────────────────────── -->
+<div id="auth-modal" class="modal-overlay" style="display:none">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title">Welcome to RoadWatch</div>
+      <button class="modal-close" id="auth-modal-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="auth-tabs">
+        <div class="auth-tab active" data-tab="signin">Sign In</div>
+        <div class="auth-tab" data-tab="signup">Sign Up</div>
+      </div>
+      <button id="google-btn">
+        <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.2l6.8-6.8C35.8 2.2 30.3 0 24 0 14.7 0 6.7 5.5 2.7 13.5l7.9 6.2C12.5 13.5 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4 7.1-10 7.1-17z"/><path fill="#FBBC05" d="M10.6 28.3c-.7-2-1-4.1-1-6.3s.4-4.3 1-6.3L2.7 9.5C1 13 0 16.9 0 21s1 8 2.7 11.5l7.9-4.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.2-8.4 2.2-6.2 0-11.5-4-13.4-9.3l-7.9 6.2C6.7 42.5 14.7 48 24 48z"/></svg>
+        Continue with Google
+      </button>
+      <div class="divider">or</div>
+      <div id="auth-error"></div>
+      <div class="field">
+        <label>Email</label>
+        <input type="email" id="auth-email" placeholder="you@email.com" />
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" id="auth-password" placeholder="••••••••" />
+      </div>
+      <button id="auth-submit">Sign In</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Report Modal ───────────────────────────────────────── -->
+<div id="report-modal" class="modal-overlay" style="display:none">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title">📍 Report an Issue</div>
+      <button class="modal-close" id="report-modal-close">✕</button>
+    </div>
+    <div class="modal-body">
+
+      <!-- Issue Type -->
+      <div class="field">
+        <label>Issue Type</label>
+        <div class="type-grid" id="type-grid">
+          <div class="type-opt selected" data-type="pothole"><span class="icon">🕳️</span>Pothole</div>
+          <div class="type-opt" data-type="traffic"><span class="icon">🚗</span>Traffic</div>
+          <div class="type-opt" data-type="accident"><span class="icon">💥</span>Accident</div>
+          <div class="type-opt" data-type="flooding"><span class="icon">💧</span>Flooding</div>
+          <div class="type-opt" data-type="roadwork"><span class="icon">🚧</span>Roadwork</div>
+          <div class="type-opt" data-type="other"><span class="icon">❓</span>Other</div>
+        </div>
+      </div>
+
+      <!-- Severity -->
+      <div class="field">
+        <label>Severity</label>
+        <div class="sev-options">
+          <div class="sev-opt selected" data-v="low">🟢 Low</div>
+          <div class="sev-opt" data-v="medium">🟡 Medium</div>
+          <div class="sev-opt" data-v="high">🔴 High</div>
+        </div>
+      </div>
+
+      <!-- Location -->
+      <div class="field">
+        <label>Location</label>
+        <div class="location-row">
+          <input type="text" id="loc-text" placeholder="Address or landmark…" readonly />
+          <button id="pick-loc-btn">📍 Pick</button>
+          <button id="use-gps-btn">📡 GPS</button>
+        </div>
+        <input type="hidden" id="loc-lat" />
+        <input type="hidden" id="loc-lng" />
+      </div>
+
+      <!-- Description -->
+      <div class="field">
+        <label>Description</label>
+        <textarea id="rep-desc" placeholder="Describe the issue briefly…"></textarea>
+      </div>
+
+      <!-- Photo -->
+      <div class="field">
+        <label>Photo (optional)</label>
+        <div class="photo-drop" id="photo-drop">
+          <input type="file" id="photo-input" accept="image/*" />
+          <div class="drop-icon">📷</div>
+          <p>Click or drag a photo here</p>
+        </div>
+        <img id="photo-preview" alt="Preview" />
+      </div>
+
+      <button id="submit-report">🚀 Submit Report</button>
+    </div>
+  </div>
+</div>
+
+<!-- ─── Detail Modal ──────────────────────────────────────── -->
+<div id="detail-modal" class="modal-overlay" style="display:none">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title" id="detail-title">Report Detail</div>
+      <button class="modal-close" id="detail-modal-close">✕</button>
+    </div>
+    <div class="modal-body" id="detail-body"></div>
+  </div>
+</div>
+
+<!-- ─── Scripts ───────────────────────────────────────────── -->
+<script>
+/* ═══════════════════════════════════════════════════════════
+   FIREBASE CONFIG
+   Replace with your own Firebase project config.
+   See README section for setup instructions.
+═══════════════════════════════════════════════════════════ */
+const FIREBASE_CONFIG = {
+  apiKey:            "YOUR_API_KEY",
+  authDomain:        "YOUR_PROJECT.firebaseapp.com",
+  projectId:         "YOUR_PROJECT_ID",
+  storageBucket:     "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId:             "YOUR_APP_ID"
+};
+
+/* ─── Demo-mode flag ─────────────────────────────────────── */
+// When Firebase is not configured, we run in demo mode with
+// sample data so the UI still looks and feels fully functional.
+const DEMO_MODE = (FIREBASE_CONFIG.apiKey === "YOUR_API_KEY");
+
+/* ═══════════════════════════════════════════════════════════
+   DEMO DATA (used when Firebase is not yet configured)
+═══════════════════════════════════════════════════════════ */
+const DEMO_REPORTS = [
+  { id:'d1', type:'pothole',  severity:'high',   lat:12.9716, lng:77.5946, description:'Large pothole near Cauvery Theatre, very dangerous for two-wheelers.', address:'MG Road, Bengaluru', user:'anon@demo.com', timestamp: Date.now()-3600000, photoURL:null },
+  { id:'d2', type:'traffic',  severity:'high',   lat:12.9550, lng:77.6201, description:'Massive traffic jam due to construction near Koramangala 5th block.', address:'Koramangala 5th Block', user:'anon@demo.com', timestamp: Date.now()-7200000, photoURL:null },
+  { id:'d3', type:'accident', severity:'high',   lat:12.9352, lng:77.6245, description:'Minor accident between two cars, one lane blocked.', address:'Outer Ring Road, HSR Layout', user:'anon@demo.com', timestamp: Date.now()-1800000, photoURL:null },
+  { id:'d4', type:'flooding', severity:'medium', lat:12.9698, lng:77.7500, description:'Waterlogging after heavy rain, road barely passable.', address:'Whitefield Main Road', user:'anon@demo.com', timestamp: Date.now()-10800000, photoURL:null },
+  { id:'d5', type:'roadwork', severity:'medium', lat:12.9941, lng:77.5952, description:'Road widening work, reduce speed to 20 km/h.', address:'Sadashivanagar, Bengaluru', user:'anon@demo.com', timestamp: Date.now()-86400000, photoURL:null },
+  { id:'d6', type:'pothole',  severity:'low',    lat:12.9081, lng:77.6476, description:'Small pothole but growing. Report filed for maintenance.', address:'BTM Layout 2nd Stage', user:'anon@demo.com', timestamp: Date.now()-172800000, photoURL:null },
+  { id:'d7', type:'traffic',  severity:'medium', lat:13.0359, lng:77.5970, description:'Heavy traffic near Hebbal flyover during evening peak.', address:'Hebbal Flyover, Bengaluru', user:'anon@demo.com', timestamp: Date.now()-5400000, photoURL:null },
+  { id:'d8', type:'other',    severity:'low',    lat:12.9279, lng:77.6271, description:'Street light out, poor visibility at night.', address:'JP Nagar 6th Phase', user:'anon@demo.com', timestamp: Date.now()-21600000, photoURL:null },
+];
+
+/* ═══════════════════════════════════════════════════════════
+   APP STATE
+═══════════════════════════════════════════════════════════ */
+let db, auth, storage;
+let currentUser = null;
+let allReports = [];
+let markers = {};
+let map;
+let activeTypeFilter = 'all';
+let activeSevFilter  = 'all';
+let pickingLocation  = false;
+let pendingLat = null, pendingLng = null;
+let selectedType = 'pothole';
+let selectedSev  = 'low';
+let photoDataURL = null;
+let refreshTimer, refreshCountdown = 30;
+
+/* ═══════════════════════════════════════════════════════════
+   UTILS
+═══════════════════════════════════════════════════════════ */
+function sevColor(sev) {
+  return sev === 'high' ? '#ef4444' : sev === 'medium' ? '#eab308' : '#22c55e';
+}
+function sevEmoji(sev) { return sev==='high'?'🔴':sev==='medium'?'🟡':'🟢'; }
+function typeEmoji(t) {
+  return {pothole:'🕳️',traffic:'🚗',accident:'💥',flooding:'💧',roadwork:'🚧',other:'❓'}[t]||'📍';
+}
+function timeAgo(ts) {
+  const s = Math.floor((Date.now()-ts)/1000);
+  if(s<60) return 'Just now';
+  if(s<3600) return `${Math.floor(s/60)}m ago`;
+  if(s<86400) return `${Math.floor(s/3600)}h ago`;
+  return `${Math.floor(s/86400)}d ago`;
+}
+function toast(msg, type='info') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = (type==='success'?'✅':type==='error'?'❌':'ℹ️') + ' ' + msg;
+  document.getElementById('toast-container').appendChild(el);
+  setTimeout(()=>{ el.style.animation='toastOut .3s ease forwards'; setTimeout(()=>el.remove(),300); }, 3000);
+}
+function createMarkerIcon(sev) {
+  const color = sevColor(sev);
+  return L.divIcon({
+    className: '',
+    html: `<div style="
+      width:32px;height:32px;background:${color};border:3px solid rgba(255,255,255,.8);
+      border-radius:50% 50% 50% 0;transform:rotate(-45deg);
+      box-shadow:0 2px 8px rgba(0,0,0,.4);
+    "></div>`,
+    iconSize:[32,32], iconAnchor:[16,32], popupAnchor:[0,-36]
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════
+   MAP INIT
+═══════════════════════════════════════════════════════════ */
+function initMap() {
+  map = L.map('map', { center:[12.9716,77.5946], zoom:12, zoomControl:true });
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com">CARTO</a>',
+    subdomains:'abcd', maxZoom:20
+  }).addTo(map);
+
+  map.on('click', e => {
+    if(!pickingLocation) return;
+    pendingLat = e.latlng.lat;
+    pendingLng = e.latlng.lng;
+    document.getElementById('loc-lat').value = pendingLat.toFixed(6);
+    document.getElementById('loc-lng').value = pendingLng.toFixed(6);
+    document.getElementById('loc-text').value = `${pendingLat.toFixed(5)}, ${pendingLng.toFixed(5)}`;
+    stopPickingLocation();
+    openModal('report-modal');
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════
+   REPORTS — RENDER
+═══════════════════════════════════════════════════════════ */
+function renderReports(reports) {
+  // clear existing markers
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers = {};
+
+  const filtered = reports.filter(r => {
+    const typeOk = activeTypeFilter === 'all' || r.type === activeTypeFilter;
+    const sevOk  = activeSevFilter  === 'all' || r.severity === activeSevFilter;
+    return typeOk && sevOk;
+  });
+
+  filtered.forEach(r => {
+    const m = L.marker([r.lat, r.lng], { icon: createMarkerIcon(r.severity) }).addTo(map);
+    m.bindPopup(`
+      <div style="font-family:'DM Sans',sans-serif;min-width:180px">
+        <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
+          <span style="font-size:1.2rem">${typeEmoji(r.type)}</span>
+          <strong style="font-size:.95rem;text-transform:capitalize">${r.type}</strong>
+          <span style="margin-left:auto;font-size:.72rem;padding:2px 7px;border-radius:12px;
+            background:${sevColor(r.severity)}22;color:${sevColor(r.severity)};font-weight:700">
+            ${r.severity.toUpperCase()}
+          </span>
+        </div>
+        <p style="font-size:.82rem;margin-bottom:6px;color:#9aa5be">${r.description||'No description.'}</p>
+        <p style="font-size:.72rem;color:#6b7fa3">${timeAgo(r.timestamp)}</p>
+        <button onclick="showDetail('${r.id}')" style="
+          margin-top:8px;width:100%;padding:6px;background:#f97316;border:none;
+          border-radius:7px;color:#fff;font-size:.8rem;cursor:pointer;font-weight:600">
+          View Details →
+        </button>
+      </div>
+    `);
+    markers[r.id] = m;
+  });
+
+  // Render list
+  const list = document.getElementById('report-list-wrap');
+  if(filtered.length === 0) {
+    list.innerHTML = '<div class="empty-state"><div class="emoji">🔍</div>No reports match filters</div>';
+  } else {
+    list.innerHTML = filtered.slice().sort((a,b)=>b.timestamp-a.timestamp).map(r => `
+      <div class="report-card" onclick="flyToReport('${r.id}')">
+        <div class="report-card-head">
+          <span class="report-type-badge type-${r.type}">${typeEmoji(r.type)} ${r.type}</span>
+          <span class="sev-badge sev-${r.severity}">${sevEmoji(r.severity)} ${r.severity}</span>
+        </div>
+        <div class="report-desc">${r.description||'No description provided.'}</div>
+        <div class="report-meta">
+          <span>📍 ${r.address||'Location'}</span>
+          <span style="margin-left:auto">${timeAgo(r.timestamp)}</span>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  updateStats(reports, filtered.length);
+}
+
+function updateStats(all, visible) {
+  document.getElementById('stat-total').textContent = all.length;
+  document.getElementById('stat-high').textContent  = all.filter(r=>r.severity==='high').length;
+  const today = new Date(); today.setHours(0,0,0,0);
+  document.getElementById('stat-today').textContent = all.filter(r=>r.timestamp>=today.getTime()).length;
+  document.getElementById('stat-active').textContent = visible;
+}
+
+window.flyToReport = function(id) {
+  const r = allReports.find(x=>x.id===id);
+  if(!r) return;
+  map.flyTo([r.lat, r.lng], 16, {animate:true, duration:1});
+  if(markers[id]) setTimeout(()=>markers[id].openPopup(), 1100);
+};
+
+window.showDetail = function(id) {
+  const r = allReports.find(x=>x.id===id);
+  if(!r) return;
+  document.getElementById('detail-title').textContent = `${typeEmoji(r.type)} ${r.type.charAt(0).toUpperCase()+r.type.slice(1)} Report`;
+  document.getElementById('detail-body').innerHTML = `
+    ${r.photoURL ? `<img src="${r.photoURL}" class="detail-photo" alt="Report photo">` : ''}
+    <p style="font-size:.92rem;color:#9aa5be;line-height:1.6;margin-bottom:12px">${r.description||'No description provided.'}</p>
+    <div class="detail-grid">
+      <div class="detail-item"><div class="detail-item-label">Severity</div><div class="detail-item-value">${sevEmoji(r.severity)} ${r.severity}</div></div>
+      <div class="detail-item"><div class="detail-item-label">Type</div><div class="detail-item-value">${typeEmoji(r.type)} ${r.type}</div></div>
+      <div class="detail-item"><div class="detail-item-label">Reported</div><div class="detail-item-value">${timeAgo(r.timestamp)}</div></div>
+      <div class="detail-item"><div class="detail-item-label">Reporter</div><div class="detail-item-value" style="font-size:.78rem">${r.user||'Anonymous'}</div></div>
+    </div>
+    <div class="detail-item" style="margin-top:10px">
+      <div class="detail-item-label">Location</div>
+      <div class="detail-item-value" style="font-size:.85rem">${r.address||`${r.lat?.toFixed(5)}, ${r.lng?.toFixed(5)}`}</div>
+    </div>
+    <button onclick="flyToReport('${r.id}');closeModal('detail-modal')" style="
+      margin-top:12px;width:100%;padding:10px;background:#f97316;border:none;
+      border-radius:9px;color:#fff;font-weight:700;cursor:pointer;font-family:'Syne',sans-serif">
+      📍 Show on Map
+    </button>
+  `;
+  openModal('detail-modal');
+};
+
+/* ═══════════════════════════════════════════════════════════
+   LOAD / REFRESH REPORTS
+═══════════════════════════════════════════════════════════ */
+async function loadReports() {
+  if(DEMO_MODE) {
+    allReports = DEMO_REPORTS;
+    renderReports(allReports);
+    return;
+  }
+  try {
+    const snap = await db.collection('reports').orderBy('timestamp','desc').limit(200).get();
+    allReports = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    renderReports(allReports);
+  } catch(e) {
+    console.error(e);
+    toast('Failed to load reports', 'error');
+  }
+}
+
+/* ─── Refresh ring ───────────────────────────────────────── */
+function startRefreshTimer() {
+  clearInterval(refreshTimer);
+  refreshCountdown = 30;
+  const arc = document.getElementById('ring-arc');
+  const cnt = document.getElementById('refresh-count');
+  const circ = 100.5;
+  arc.style.strokeDashoffset = 0;
+  cnt.textContent = 30;
+  refreshTimer = setInterval(()=>{
+    refreshCountdown--;
+    cnt.textContent = refreshCountdown;
+    arc.style.strokeDashoffset = ((30-refreshCountdown)/30)*circ;
+    if(refreshCountdown <= 0) {
+      loadReports();
+      refreshCountdown = 30;
+      arc.style.strokeDashoffset = 0;
+      cnt.textContent = 30;
+    }
+  }, 1000);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   FILTERS
+═══════════════════════════════════════════════════════════ */
+document.getElementById('type-filters').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if(!chip) return;
+  document.querySelectorAll('#type-filters .chip').forEach(c=>c.classList.remove('active'));
+  chip.classList.add('active');
+  activeTypeFilter = chip.dataset.type;
+  renderReports(allReports);
+});
+document.getElementById('sev-filters').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if(!chip) return;
+  document.querySelectorAll('#sev-filters .chip').forEach(c=>c.classList.remove('active'));
+  chip.classList.add('active');
+  activeSevFilter = chip.dataset.sev;
+  renderReports(allReports);
+});
+
+/* ═══════════════════════════════════════════════════════════
+   MODALS
+═══════════════════════════════════════════════════════════ */
+function openModal(id) { document.getElementById(id).style.display='flex'; }
+window.closeModal = function(id) { document.getElementById(id).style.display='none'; };
+
+['auth-modal-close','report-modal-close','detail-modal-close'].forEach(id=>{
+  document.getElementById(id).onclick = ()=>closeModal(id.replace('-close',''));
+});
+['auth-modal','report-modal','detail-modal'].forEach(id=>{
+  document.getElementById(id).addEventListener('click', e=>{
+    if(e.target===document.getElementById(id)) closeModal(id);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════
+   AUTH MODAL
+═══════════════════════════════════════════════════════════ */
+document.getElementById('auth-btn').onclick = ()=>openModal('auth-modal');
+
+// Tabs
+document.querySelectorAll('.auth-tab').forEach(tab=>{
+  tab.onclick = ()=>{
+    document.querySelectorAll('.auth-tab').forEach(t=>t.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('auth-submit').textContent = tab.dataset.tab==='signin'?'Sign In':'Create Account';
+  };
+});
+
+document.getElementById('auth-submit').onclick = async ()=>{
+  if(DEMO_MODE) { toast('Configure Firebase to enable auth!','error'); return; }
+  const email = document.getElementById('auth-email').value;
+  const pass  = document.getElementById('auth-password').value;
+  const isSignUp = document.querySelector('.auth-tab.active').dataset.tab==='signup';
+  const errEl = document.getElementById('auth-error');
+  errEl.style.display='none';
+  try {
+    if(isSignUp) await auth.createUserWithEmailAndPassword(email,pass);
+    else         await auth.signInWithEmailAndPassword(email,pass);
+    closeModal('auth-modal');
+    toast('Signed in successfully!','success');
+  } catch(e) {
+    errEl.textContent = e.message; errEl.style.display='block';
+  }
+};
+
+document.getElementById('google-btn').onclick = async ()=>{
+  if(DEMO_MODE) { toast('Configure Firebase to enable auth!','error'); return; }
+  try {
+    const provider = new firebase.auth.GoogleAuthProvider();
+    await auth.signInWithPopup(provider);
+    closeModal('auth-modal');
+    toast('Signed in with Google!','success');
+  } catch(e) { toast(e.message,'error'); }
+};
+
+document.getElementById('sign-out-btn').onclick = async ()=>{
+  if(DEMO_MODE) { currentUser=null; updateAuthUI(null); return; }
+  await auth.signOut();
+};
+
+function updateAuthUI(user) {
+  currentUser = user;
+  const authBtn  = document.getElementById('auth-btn');
+  const userInfo = document.getElementById('user-info');
+  if(user) {
+    authBtn.style.display='none'; userInfo.style.display='flex';
+    document.getElementById('user-email-short').textContent = user.email?.split('@')[0]||'User';
+    document.getElementById('user-avatar').textContent = user.displayName?user.displayName[0].toUpperCase():'👤';
+  } else {
+    authBtn.style.display='flex'; userInfo.style.display='none';
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   REPORT FORM
+═══════════════════════════════════════════════════════════ */
+document.getElementById('report-fab').onclick = ()=>{
+  if(!currentUser && !DEMO_MODE) { openModal('auth-modal'); return; }
+  openModal('report-modal');
+};
+
+// Type selector
+document.getElementById('type-grid').addEventListener('click', e=>{
+  const opt = e.target.closest('.type-opt');
+  if(!opt) return;
+  document.querySelectorAll('.type-opt').forEach(o=>o.classList.remove('selected'));
+  opt.classList.add('selected');
+  selectedType = opt.dataset.type;
+});
+
+// Severity selector
+document.querySelectorAll('.sev-opt').forEach(opt=>{
+  opt.onclick = ()=>{
+    document.querySelectorAll('.sev-opt').forEach(o=>o.classList.remove('selected'));
+    opt.classList.add('selected');
+    selectedSev = opt.dataset.v;
+  };
+});
+
+// Location pick
+document.getElementById('pick-loc-btn').onclick = ()=>{
+  closeModal('report-modal');
+  startPickingLocation();
+};
+document.getElementById('use-gps-btn').onclick = ()=>{
+  if(!navigator.geolocation) { toast('Geolocation not supported','error'); return; }
+  navigator.geolocation.getCurrentPosition(pos=>{
+    pendingLat = pos.coords.latitude;
+    pendingLng = pos.coords.longitude;
+    document.getElementById('loc-lat').value = pendingLat.toFixed(6);
+    document.getElementById('loc-lng').value = pendingLng.toFixed(6);
+    document.getElementById('loc-text').value = `${pendingLat.toFixed(5)}, ${pendingLng.toFixed(5)} (GPS)`;
+    map.flyTo([pendingLat, pendingLng], 16);
+    toast('Location set from GPS!','success');
+  }, ()=>toast('Could not get location','error'));
+};
+
+function startPickingLocation() {
+  pickingLocation = true;
+  document.getElementById('pick-overlay').classList.add('active');
+  document.getElementById('crosshair').classList.add('active');
+}
+function stopPickingLocation() {
+  pickingLocation = false;
+  document.getElementById('pick-overlay').classList.remove('active');
+  document.getElementById('crosshair').classList.remove('active');
+}
+document.getElementById('cancel-pick').onclick = ()=>{
+  stopPickingLocation();
+  openModal('report-modal');
+};
+
+// Photo
+document.getElementById('photo-input').onchange = e=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = ev=>{
+    photoDataURL = ev.target.result;
+    const prev = document.getElementById('photo-preview');
+    prev.src = photoDataURL; prev.style.display='block';
+  };
+  reader.readAsDataURL(file);
+};
+
+// Submit
+document.getElementById('submit-report').onclick = async ()=>{
+  const lat  = parseFloat(document.getElementById('loc-lat').value);
+  const lng  = parseFloat(document.getElementById('loc-lng').value);
+  const desc = document.getElementById('rep-desc').value.trim();
+  const addr = document.getElementById('loc-text').value;
+
+  if(!lat || !lng) { toast('Please set a location','error'); return; }
+  if(!desc) { toast('Please add a description','error'); return; }
+
+  const btn = document.getElementById('submit-report');
+  btn.disabled = true; btn.textContent = '⏳ Submitting…';
+
+  const report = {
+    type: selectedType, severity: selectedSev,
+    lat, lng, description: desc, address: addr,
+    user: currentUser?.email || 'anonymous',
+    timestamp: Date.now(), photoURL: null
+  };
+
+  if(DEMO_MODE) {
+    report.id = 'u' + Date.now();
+    allReports.unshift(report);
+    renderReports(allReports);
+    toast('Report added (demo mode)!','success');
+    closeModal('report-modal');
+    resetForm();
+    btn.disabled=false; btn.textContent='🚀 Submit Report';
+    return;
+  }
+
+  try {
+    // Upload photo if any
+    if(photoDataURL && storage) {
+      const ref = storage.ref(`photos/${Date.now()}.jpg`);
+      await ref.putString(photoDataURL,'data_url');
+      report.photoURL = await ref.getDownloadURL();
+    }
+    const docRef = await db.collection('reports').add(report);
+    report.id = docRef.id;
+    allReports.unshift(report);
+    renderReports(allReports);
+    toast('Report submitted!','success');
+    closeModal('report-modal');
+    resetForm();
+  } catch(e) {
+    toast('Failed to submit: '+e.message,'error');
+  } finally {
+    btn.disabled=false; btn.textContent='🚀 Submit Report';
+  }
+};
+
+function resetForm() {
+  document.getElementById('loc-text').value='';
+  document.getElementById('loc-lat').value='';
+  document.getElementById('loc-lng').value='';
+  document.getElementById('rep-desc').value='';
+  document.getElementById('photo-preview').style.display='none';
+  photoDataURL=null; pendingLat=null; pendingLng=null;
+  selectedType='pothole'; selectedSev='low';
+  document.querySelectorAll('.type-opt').forEach(o=>o.classList.remove('selected'));
+  document.querySelector('.type-opt[data-type="pothole"]').classList.add('selected');
+  document.querySelectorAll('.sev-opt').forEach(o=>o.classList.remove('selected'));
+  document.querySelector('.sev-opt[data-v="low"]').classList.add('selected');
+}
+
+/* ═══════════════════════════════════════════════════════════
+   MOBILE SIDEBAR TOGGLE
+═══════════════════════════════════════════════════════════ */
+document.getElementById('sidebar-toggle').onclick = ()=>{
+  document.getElementById('sidebar').classList.toggle('hidden');
+};
+
+/* ═══════════════════════════════════════════════════════════
+   INIT
+═══════════════════════════════════════════════════════════ */
+(function init() {
+  initMap();
+
+  if(!DEMO_MODE) {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    db      = firebase.firestore();
+    auth    = firebase.auth();
+    storage = firebase.storage();
+
+    auth.onAuthStateChanged(user => updateAuthUI(user));
+    // Real-time listener
+    db.collection('reports').orderBy('timestamp','desc').limit(200)
+      .onSnapshot(snap=>{
+        allReports = snap.docs.map(d=>({id:d.id,...d.data()}));
+        renderReports(allReports);
+      });
+  } else {
+    // demo
+    document.title = 'RoadWatch Bengaluru [DEMO]';
+    updateAuthUI(null);
+  }
+
+  loadReports();
+  startRefreshTimer();
+
+  // Hide crosshair initially
+  document.getElementById('crosshair').classList.remove('active');
+})();
+</script>
+</body>
+</html>
